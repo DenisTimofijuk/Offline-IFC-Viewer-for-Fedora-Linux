@@ -1,5 +1,9 @@
 # Technical evaluation and Phase 1 checkpoint
 
+> Historical Phase 1 record. The architecture was accepted; current behavior and
+> verification are described in the README and v1-validation.md. Deferred-feature
+> statements and estimates below refer to the earlier proof of concept.
+
 Evaluated 2026-12-04 on Fedora 43, Intel Core i7-4790. This CPU's reported flags
 include AVX2 but not ADX. No IfcOpenShell native binary was executed.
 

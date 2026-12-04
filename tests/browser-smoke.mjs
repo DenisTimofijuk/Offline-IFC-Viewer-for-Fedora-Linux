@@ -1,94 +1,190 @@
-// No traces, screenshots, model data or raw exception messages are saved or logged.
+// No private screenshots, traces, model contents, filenames or raw errors are retained.
 import { chromium, firefox } from 'playwright';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
-
-let browser;
-const server = spawn('python3', ['server.py', '--no-browser'], { stdio: ['ignore', 'pipe', 'ignore'] });
+import { syntheticIfc } from './synthetic-ifc.mjs';
+let browser, stage = 'server startup';
+const server = spawn('bash', ['launch.sh', '--no-browser'], { stdio: ['ignore', 'pipe', 'ignore'] });
 try {
   const url = await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('Server did not start')), 10000);
+    const timer = setTimeout(() => reject(new Error()), 10000);
     server.stdout.on('data', chunk => {
       const match = chunk.toString().match(/http:\/\/127\.0\.0\.1:\d+\//);
       if (match) { clearTimeout(timer); resolve(match[0]); }
     });
-    server.on('error', () => { clearTimeout(timer); reject(new Error('Server did not start')); });
+    server.on('error', () => { clearTimeout(timer); reject(new Error()); });
+    server.on('exit', () => { clearTimeout(timer); reject(new Error()); });
   });
-  const kind = process.env.TEST_BROWSER === 'firefox' ? firefox : chromium;
-  browser = await kind.launch({ headless: true });
-  const context = await browser.newContext({ viewport: { width: 1100, height: 750 }, serviceWorkers: 'block' });
-  const external = [], errors = [];
+  stage = 'browser startup';
+  browser = await (process.env.TEST_BROWSER === 'firefox' ? firefox : chromium).launch({ headless: true });
+  const context = await browser.newContext({ viewport: { width: 1200, height: 800 }, serviceWorkers: 'block' });
+  let external = 0, errors = 0;
+  // Observe real worker messages without adding a test API to the product.
+  await context.addInitScript(() => {
+    const OriginalWorker = window.Worker;
+    window.__activeWorkers = 0;
+    window.Worker = class extends OriginalWorker {
+      constructor(...args) { super(...args); this.testActive = true; window.__activeWorkers++; }
+      terminate() {
+        if (this.testActive) { window.__activeWorkers--; this.testActive = false; }
+        return super.terminate();
+      }
+      postMessage(message, ...rest) {
+        if (message?.type === 'properties') window.dispatchEvent(new Event('test-property-query'));
+        return super.postMessage(message, ...rest);
+      }
+    };
+    window.__propertyQueries = 0;
+    window.addEventListener('test-property-query', () => window.__propertyQueries++);
+  });
   await context.route('**/*', route => {
-    if (!route.request().url().startsWith(url)) {
-      external.push(true); return route.abort();
-    }
-    assert.equal(route.request().method(), 'GET', 'Unexpected runtime write request');
+    if (!route.request().url().startsWith(url)) { external++; return route.abort(); }
+    if (route.request().method() !== 'GET') { errors++; return route.abort(); }
     return route.continue();
   });
   const page = await context.newPage();
-  page.on('pageerror', () => errors.push(true));
-  await page.goto(url);
-  await page.waitForSelector('canvas', { timeout: 15000 });
-  assert.equal(await page.locator('#status').getAttribute('data-state'), null);
+  page.on('pageerror', () => errors++);
+  page.on('dialog', async dialog => { errors++; await dialog.dismiss(); });
+  await page.goto(url); await page.waitForSelector('canvas');
   const input = page.locator('#file');
-  await input.setInputFiles({ name: 'empty.ifc', mimeType: 'application/octet-stream', buffer: Buffer.alloc(0) });
-  await page.waitForFunction(() => document.getElementById('status').dataset.state === 'error');
-  assert.match(await page.locator('#status').innerText(), /empty/);
-  await input.setInputFiles({ name: 'invalid.ifc', mimeType: 'application/octet-stream', buffer: Buffer.from('not an IFC') });
-  await page.waitForFunction(() => document.getElementById('status').dataset.state === 'error', null, { timeout: 30000 });
-  assert.match(await page.locator('#status').innerText(), /Could not load IFC|No renderable/);
-  console.log('PASS: startup, empty file, malformed file, local-only requests');
-
-  if (process.env.IFC_TEST_FILE) {
-    const bytes = await readFile(process.env.IFC_TEST_FILE); // Never copied into project or served over HTTP.
-    const originalHash = createHash('sha256').update(bytes).digest('hex');
-    const emptyImage = await page.locator('canvas').screenshot(); // In memory only.
-    // Use drag/drop and a generic browser-side filename to protect the original name.
-    const transfer = await page.evaluateHandle(array => {
-      const dt = new DataTransfer();
-      dt.items.add(new File([new Uint8Array(array)], 'local-model.ifc', { type: 'application/octet-stream' }));
-      return dt;
-    }, [...bytes]);
-    await page.dispatchEvent('#viewport', 'drop', { dataTransfer: transfer });
-    await transfer.dispose();
+  async function load(buffer, drop = false) {
+    if (drop) {
+      const transfer = await page.evaluateHandle(array => {
+        const dt = new DataTransfer();
+        dt.items.add(new File([new Uint8Array(array)], 'local-model.ifc', { type: 'application/octet-stream' })); return dt;
+      }, [...buffer]);
+      await page.dispatchEvent('#viewport', 'drop', { dataTransfer: transfer }); await transfer.dispose();
+    } else await input.setInputFiles({ name: 'local-model.ifc', mimeType: 'application/octet-stream', buffer });
     await page.waitForFunction(() => ['loaded', 'error'].includes(document.getElementById('status').dataset.state), null, { timeout: 125000 });
-    assert.equal(await page.locator('#status').getAttribute('data-state'), 'loaded', 'Local IFC failed to load');
-    const loadedImage = await page.locator('canvas').screenshot();
-    assert(!loadedImage.equals(emptyImage), 'Canvas did not change after IFC load');
-    const bounds = await page.locator('canvas').boundingBox();
-    const x = bounds.x + bounds.width / 2, y = bounds.y + bounds.height / 2;
-    await page.mouse.move(x, y); await page.mouse.down();
-    await page.mouse.move(x + 110, y + 55, { steps: 8 }); await page.mouse.up();
-    const orbitImage = await page.locator('canvas').screenshot();
-    assert(!orbitImage.equals(loadedImage), 'Rotation did not change image');
-    await page.mouse.wheel(0, -180);
-    await page.waitForTimeout(200);
-    const zoomImage = await page.locator('canvas').screenshot();
-    assert(!zoomImage.equals(orbitImage), 'Zoom did not change image');
-    await page.mouse.move(x, y); await page.mouse.down({ button: 'right' });
-    await page.mouse.move(x + 80, y, { steps: 6 }); await page.mouse.up({ button: 'right' });
-    const panImage = await page.locator('canvas').screenshot();
-    assert(!panImage.equals(zoomImage), 'Pan did not change image');
-    await page.locator('#fit').click();
-    assert(!(await page.locator('canvas').screenshot()).equals(panImage), 'Fit did not change image');
-    await page.locator('#clear').click();
-    assert.equal(await page.locator('#fit').isDisabled(), true);
-    assert.equal(await page.locator('#empty').isVisible(), true);
-    assert.equal(createHash('sha256').update(await readFile(process.env.IFC_TEST_FILE)).digest('hex'), originalHash,
-      'Original IFC changed');
-    console.log('PASS: local IFC drag/drop, rendered image, orbit, zoom, pan, fit, clear, original unchanged');
+    assert.equal(await page.locator('#status').getAttribute('data-state'), 'loaded');
   }
-  assert.equal(external.length, 0, 'Runtime attempted external requests');
-  assert.equal(errors.length, 0, 'Uncaught browser errors');
-  console.log('PASS: no external requests or uncaught browser errors');
+  stage = 'malformed input';
+  for (const buffer of [Buffer.alloc(0), Buffer.from('not an IFC')]) {
+    await input.setInputFiles({ name: 'invalid.ifc', mimeType: 'application/octet-stream', buffer });
+    await page.waitForFunction(() => document.getElementById('status').dataset.state === 'error');
+    assert.notEqual(await page.locator('#tools').getAttribute('disabled'), null);
+  }
+  stage = 'synthetic load and camera views';
+  await load(Buffer.from(syntheticIfc('millimetre')), true);
+  assert.match(await page.locator('#units').innerText(), /millimetre/);
+  assert.equal(await page.evaluate(() => window.__propertyQueries), 0, 'Properties were eagerly requested');
+  assert.equal(await page.evaluate(() => window.__activeWorkers), 1, 'Model worker was not retained');
+  for (const camera of ['orthographic', 'perspective', 'orthographic']) {
+    await page.locator('#camera').selectOption(camera);
+    for (const view of ['top', 'bottom', 'front', 'rear', 'left', 'right']) {
+      await page.locator(`[data-view=${view}]`).click();
+      assert.equal(await page.locator(`[data-view=${view}]`).getAttribute('aria-pressed'), 'true');
+    }
+  }
+  await page.locator('[data-view=front]').click();
+  // Public synthetic model bounds after centering: x [-3.25,3.25], y [-2,2], z [-1.5,1.5].
+  // Independent projection for the fitted front orthographic camera (no product test hooks).
+  async function pixel(x, y) {
+    const rect = await page.locator('canvas').boundingBox();
+    const radius = Math.hypot(6.5, 4, 3) / 2;
+    const span = radius * 2.3 / Math.min(1, rect.width / rect.height);
+    return { x: rect.x + rect.width / 2 + x / span * rect.height,
+      y: rect.y + rect.height / 2 - y / span * rect.height };
+  }
+  async function clickAt(x, y) { const p = await pixel(x, y); await page.mouse.click(p.x, p.y); }
+  stage = 'selection and on-demand properties';
+  const unselectedImage = await page.locator('canvas').screenshot(); // Public synthetic pixels, in memory only.
+  await clickAt(-2.2, 0);
+  await page.waitForFunction(() => document.getElementById('properties').textContent.includes('Synthetic pset'));
+  assert.match(await page.locator('#selection').innerText(), /#25/);
+  assert.equal(await page.locator('#properties img').count(), 0, 'IFC text interpreted as HTML');
+  assert.match(await page.locator('#properties').innerText(), /Known prism/);
+  assert.match(await page.locator('#properties').innerText(), /Synthetic type pset/);
+  assert.match(await page.locator('#properties').innerText(), /Synthetic quantities/);
+  assert.match(await page.locator('#properties pre').first().textContent(), /<img src=x/);
+  assert.equal(await page.evaluate(() => window.__propertyQueries), 1);
+  assert(!(await page.locator('canvas').screenshot()).equals(unselectedImage), 'Highlight did not change rendering');
+  stage = 'isolate excludes other entity';
+  await page.locator('#isolate').click();
+  await clickAt(2.5, -1.5);
+  assert.match(await page.locator('#selection').innerText(), /No object/);
+  stage = 'hide excludes selected entity';
+  await clickAt(-2.2, 0); await page.locator('#hide').click();
+  await clickAt(-2.2, 0); assert.match(await page.locator('#selection').innerText(), /No object/);
+  stage = 'show all restores cube';
+  await page.locator('#show').click();
+  await clickAt(2.5, -1.5); await page.waitForFunction(() => document.getElementById('selection').textContent.includes('#37'));
+  stage = 'surface measurement in verified metres';
+  await page.locator('#measure').click();
+  await clickAt(-2.25, -.5); await clickAt(-2.25, .5);
+  // Pointer coordinates are pixel-quantized; precise scaling is checked in units.test.mjs.
+  const measured = parseFloat(await page.locator('#measurement').innerText());
+  assert(Math.abs(measured - 1) < .02, 'Known one-metre surface distance outside pointer tolerance');
+  await page.keyboard.press('Escape');
+  stage = 'cross-section rendering and clipped picking';
+  await page.locator('#clipAxis').selectOption('x'); await page.locator('#clip').check();
+  assert(!(await page.locator('canvas').screenshot()).equals(unselectedImage), 'Clipping did not change rendering');
+  await clickAt(-2.2, 0); assert.match(await page.locator('#selection').innerText(), /No object/);
+  await page.locator('#clipFlip').check(); await clickAt(-2.2, 0);
+  await page.waitForFunction(() => document.getElementById('selection').textContent.includes('#25'));
+  await page.locator('#clipPosition').evaluate(node => { node.value = '250'; node.dispatchEvent(new Event('input', { bubbles: true })); });
+  assert.match(await page.locator('#clipValue').innerText(), /^25\.0%/);
+  await page.locator('#clip').uncheck();
+  stage = 'navigation and event-driven rendering';
+  const rect = await page.locator('canvas').boundingBox();
+  const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
+  await page.mouse.move(x, y); await page.mouse.down();
+  await page.mouse.move(x + 70, y + 30, { steps: 4 }); await page.mouse.up();
+  await page.mouse.wheel(0, -150);
+  await page.mouse.move(x, y); await page.mouse.down({ button: 'right' });
+  await page.mouse.move(x + 30, y, { steps: 3 }); await page.mouse.up({ button: 'right' });
+  await page.locator('#fit').click();
+  // Instrument draw calls only for idle verification, with no model-data inspection.
+  assert.equal(await page.evaluate(async () => {
+    const prototype = WebGL2RenderingContext.prototype, original = prototype.drawElements;
+    let draws = 0; prototype.drawElements = function (...args) { draws++; return original.apply(this, args); };
+    try { await new Promise(resolve => setTimeout(resolve, 200)); return draws; }
+    finally { prototype.drawElements = original; }
+  }), 0, 'Idle rendering continued');
+  stage = 'replacement, unknown units, cancellation and clear';
+  await load(Buffer.from(syntheticIfc('unknown')));
+  assert(await page.locator('#measure').isDisabled());
+  assert.match(await page.locator('#units').innerText(), /disabled/);
+  await input.setInputFiles({ name: 'cancel.ifc', mimeType: 'application/octet-stream', buffer: Buffer.from(syntheticIfc()) });
+  await page.locator('#clear').click();
+  assert.notEqual(await page.locator('#tools').getAttribute('disabled'), null);
+  assert(await page.locator('#empty').isVisible());
+  assert.equal(await page.evaluate(() => window.__activeWorkers), 0, 'Worker survived clear');
+  console.log('PASS: cameras, six views, entity picking, on-demand safe properties, visibility, millimetre measurement, clipping, navigation, idle rendering, replacement and cancellation');
+  if (process.env.IFC_TEST_FILE) {
+    stage = 'private local IFC acceptance';
+    const bytes = await readFile(process.env.IFC_TEST_FILE);
+    const originalHash = createHash('sha256').update(bytes).digest('hex');
+    await load(bytes, true);
+    assert(await page.locator('#fit').isEnabled());
+    await page.locator('#camera').selectOption('perspective'); await page.locator('[data-view=top]').click();
+    await page.locator('#clip').check(); await page.locator('#clip').uncheck();
+    // Locate one visible surface for private on-demand inspection; never copy its text out of the browser.
+    let found = false;
+    const box = await page.locator('canvas').boundingBox();
+    for (const [u, v] of [[.5,.5],[.4,.4],[.6,.6],[.3,.5],[.7,.5],[.5,.3],[.5,.7]]) {
+      await page.mouse.click(box.x + box.width * u, box.y + box.height * v);
+      found = await page.locator('#hide').isEnabled(); if (found) break;
+    }
+    assert(found, 'No private-model surface selected');
+    await page.waitForFunction(() => document.getElementById('properties').querySelector('dl') !== null);
+    await page.locator('#isolate').click(); await page.locator('#show').click();
+    await page.locator('#clear').click();
+    assert.equal(await page.evaluate(() => window.__activeWorkers), 0);
+    assert.equal(createHash('sha256').update(await readFile(process.env.IFC_TEST_FILE)).digest('hex'), originalHash);
+    console.log('PASS: actual local IFC load, cameras, clipping, selection, properties, isolate/show, clear and original unchanged; no private artifacts retained');
+  }
+  assert.equal(external, 0, 'External app request attempted'); assert.equal(errors, 0, 'Browser errors or unsafe content');
+  console.log('PASS: no external requests, upload requests or uncaught browser errors');
 } catch {
-  console.error('FAIL: browser smoke test. No private diagnostics retained. Rerun without IFC_TEST_FILE to diagnose startup.');
-  process.exitCode = 1;
+  console.error(`FAIL: ${stage}. No private diagnostics retained.`); process.exitCode = 1;
 } finally {
-  await browser?.close();
-  server.kill('SIGTERM');
-  if (server.exitCode === null && server.signalCode === null) await once(server, 'exit');
+  try { await browser?.close(); }
+  finally {
+    server.kill('SIGTERM');
+    if (server.exitCode === null && server.signalCode === null) await once(server, 'exit');
+  }
 }

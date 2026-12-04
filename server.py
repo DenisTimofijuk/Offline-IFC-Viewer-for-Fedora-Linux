@@ -1,21 +1,21 @@
 #!/usr/bin/env python3
 """Read-only static assets on loopback; never serves the project or IFC files."""
 import argparse
+import base64
+import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import mimetypes
 import webbrowser
 
 ROOT = Path(__file__).resolve().parent / 'dist'
+IMPORT_MAP = b'{"imports":{"three":"./vendor/three.module.js"}}'
+IMPORT_MAP_HASH = base64.b64encode(hashlib.sha256(IMPORT_MAP).digest()).decode()
 CSP = ("default-src 'none'; script-src 'self' 'wasm-unsafe-eval' "
-       "'sha256-EgV3GARBAGE'; style-src 'self'; connect-src 'self'; "
+       f"'sha256-{IMPORT_MAP_HASH}'; style-src 'self'; connect-src 'self'; "
        "worker-src 'self'; img-src 'self' data:; base-uri 'none'; "
        "form-action 'none'; frame-ancestors 'none'")
-# Only this constant inline import map is allowed, rather than arbitrary inline JS.
-import base64
-import hashlib
-IMPORT_MAP = b'{"imports":{"three":"./vendor/three.module.js"}}'
-CSP = CSP.replace('EgV3GARBAGE', base64.b64encode(hashlib.sha256(IMPORT_MAP).digest()).decode())
+# Only the constant inline import map is allowed; arbitrary inline JS is blocked.
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -28,7 +28,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         # Fixed allowlist, no directory browsing, queries, traversal or symlink escapes.
         name = self.path.removeprefix('/') or 'index.html'
-        allowed = {'index.html', 'app.js', 'ifc-worker.js', 'style.css'}
+        allowed = {'index.html', 'app.js', 'ifc-worker.js', 'units.js', 'style.css', 'icon.svg', 'LICENSE.txt', 'THIRD-PARTY-NOTICES.txt'}
         allowed.update('vendor/' + n for n in (
             'three.module.js', 'three.core.js', 'OrbitControls.js',
             'web-ifc-api.js', 'web-ifc.wasm', 'THREE-LICENSE.txt',
