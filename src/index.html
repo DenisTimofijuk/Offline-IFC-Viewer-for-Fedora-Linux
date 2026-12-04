@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Offline IFC Viewer · proof of concept</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./style.css">
+  <script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <header>
+    <strong>Offline IFC Viewer <small>proof of concept</small></strong>
+    <label class="button">Open IFC<input id="file" type="file" accept=".ifc" aria-label="Open IFC file"></label>
+    <button id="fit" disabled>Fit model</button>
+    <button id="clear" disabled>Clear / cancel</button>
+  </header>
+  <main id="viewport" aria-label="3D model viewport">
+    <div id="empty">Drop a local IFC file here<br><small>IFC is processed only in your browser.</small></div>
+  </main>
+  <footer>
+    <p id="status" role="status" aria-live="polite">Ready. Open or drop one .ifc file.</p>
+    <p>Drag: rotate · Right drag: pan · Scroll: zoom</p>
+  </footer>
+</body>
+</html>

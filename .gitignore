@@ -1,0 +1,21 @@
+node_modules/
+dist/
+__pycache__/
+*.pyc
+*.[iI][fF][cC]
+*.[iI][fF][cC][zZ][iI][pP]
+*.[iI][fF][cC][xX][mM][lL]
+private/
+test-results/
+playwright-report/
+
+# Local tooling, credentials and generated diagnostics
+.agents/
+.aws/
+.codex/
+.env
+.env.*
+*.pem
+*.key
+*.log
+.DS_Store
