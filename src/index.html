@@ -3,25 +3,56 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Offline IFC Viewer · proof of concept</title>
-  <link rel="icon" href="data:,">
+  <title>Offline IFC Viewer</title>
+  <link rel="icon" href="./icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./style.css">
   <script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
   <script type="module" src="./app.js"></script>
 </head>
 <body>
   <header>
-    <strong>Offline IFC Viewer <small>proof of concept</small></strong>
+    <strong>Offline IFC Viewer <small>v1.0 candidate</small></strong>
     <label class="button">Open IFC<input id="file" type="file" accept=".ifc" aria-label="Open IFC file"></label>
     <button id="fit" disabled>Fit model</button>
+    <button id="orbitSelection" disabled>Orbit around selection</button>
+    <button id="focusSelection" disabled title="Focus selection (F)" aria-keyshortcuts="F">Focus selection</button>
     <button id="clear" disabled>Clear / cancel</button>
   </header>
-  <main id="viewport" aria-label="3D model viewport">
-    <div id="empty">Drop a local IFC file here<br><small>IFC is processed only in your browser.</small></div>
-  </main>
+  <div id="workspace">
+    <main id="viewport" aria-label="3D model viewport">
+      <div id="empty">Drop a local IFC file here<br><small>Processed only in your browser.</small></div>
+    </main>
+    <aside aria-label="Model tools and properties">
+      <fieldset id="tools" disabled>
+        <legend>View</legend>
+        <label>Camera <select id="camera"><option value="perspective">Perspective</option><option value="orthographic">Orthographic</option></select></label>
+        <div class="views" aria-label="Standard views">
+          <button data-view="top">Top</button><button data-view="bottom">Bottom</button>
+          <button data-view="front">Front</button><button data-view="rear">Rear</button>
+          <button data-view="left">Left</button><button data-view="right">Right</button>
+        </div>
+        <p class="hint">Front: +Z · Right: +X · Up: +Y</p>
+        <p id="pivotStatus" class="hint">Orbit pivot: model centre</p>
+        <div class="buttons"><button id="hide" disabled>Hide selected</button><button id="isolate" disabled>Isolate selected</button><button id="show">Show all</button></div>
+        <hr>
+        <button id="measure" aria-pressed="false" disabled>Measure distance</button>
+        <button id="resetMeasure">Clear measurement</button>
+        <p id="units" class="hint">Length units unavailable.</p>
+        <p id="measurement" role="status">Choose two points on visible surfaces.</p>
+        <hr>
+        <label><input id="clip" type="checkbox"> Cross-section</label>
+        <label>Plane normal <select id="clipAxis"><option value="y">Y (horizontal)</option><option value="x">X</option><option value="z">Z</option></select></label>
+        <label>Position <input id="clipPosition" type="range" min="0" max="1000" value="500"></label>
+        <output id="clipValue">50%</output>
+        <label><input id="clipFlip" type="checkbox"> Reverse kept side</label>
+      </fieldset>
+      <h2 id="selection">No object selected</h2>
+      <div id="properties" aria-live="polite"><p>Click a visible object to inspect its IFC attributes and property sets.</p></div>
+    </aside>
+  </div>
   <footer>
     <p id="status" role="status" aria-live="polite">Ready. Open or drop one .ifc file.</p>
-    <p>Drag: rotate · Right drag: pan · Scroll: zoom</p>
+    <p>Drag: rotate · Right drag: pan · Scroll: zoom · Click: select / measure · Alt-click: orbit pivot · F: focus selection · Esc: cancel measurement</p>
   </footer>
 </body>
 </html>

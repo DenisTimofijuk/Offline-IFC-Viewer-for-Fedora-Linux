@@ -1,84 +1,134 @@
-# Offline IFC Viewer
+# Offline IFC Viewer for Fedora Linux
 
-Phase 1 proof of concept for Fedora Linux. Opens an uncompressed local `.ifc`
-directly with WebAssembly and renders it with WebGL 2. Supports file picker,
-drag/drop, orbit, pan, zoom, automatic fit, fit button, clear and cancel.
+A lightweight **v1.0 candidate** for viewing uncompressed local IFC files.
+Everything runs on your computer: web-ifc/WASM, Three.js/WebGL 2 and a small
+Python asset server. No IFC conversion, account, cloud service or native IFC
+library is required. Dependencies remain pinned to the accepted architecture.
 
-This is **not the finished viewer**. Orthographic/standard views, object
-selection/properties, hide/isolate and distance measurement are deferred until
-after the [technical evaluation](docs/technical-evaluation.md).
+## Install and launch
 
-## Install and run
-
-Requires Python 3, Firefox (recommended) or Chromium with WebGL 2. Building also
-requires Node.js 22+ and npm. On Fedora, if missing:
+Requires Python 3 and a WebGL 2 browser. Building also needs Node.js 22+ and npm.
+On Fedora, install missing prerequisites and build once while online:
 
 ```bash
 sudo dnf install python3 nodejs npm firefox
 npm ci --ignore-scripts --no-audit --no-fund
 npm run build
-./launch.sh
-```
-
-Dependency download needs Internet **once**. Afterwards `./launch.sh` requires
-only Python, a browser and the built `dist/` folder. No npm, Internet connection,
-CDN, native IFC library or conversion service is needed at runtime. Keep
-`server.py`, `launch.sh` and `dist/` together when moving the installed viewer.
-The build copies pinned assets and license texts locally and records their hashes
-in `dist/vendor/manifest.json`. Do not run `npm update` as routine maintenance.
-
-The launcher opens the browser and leaves a terminal running the loopback server.
-Close that terminal or press Ctrl+C when finished; closing the browser tab alone
-does not stop the server. Each launch chooses a free loopback port. Drop one IFC
-onto the page or use **Open IFC**. Left drag rotates, right drag pans, scroll zooms.
-A new file replaces the previous model. **Clear / cancel** releases model geometry
-and terminates the parser worker. A slow load times out after 120 seconds.
-
-Optional Fedora application menu entry, generated without changing system files:
-
-```bash
 python3 scripts/install-launcher.py
 ```
 
-This registers a user menu launcher pointing to this project's current location;
-rerun after moving the folder. To remove it, delete
-`~/.local/share/applications/offline-ifc-viewer.desktop`.
+Launch **Offline IFC Viewer** from the Fedora application menu, or run:
 
-## Privacy and limitations
+```bash
+./launch.sh
+```
 
-IFC bytes remain in browser/worker memory. There is no upload route, filename or
-model logging, persistent model storage, analytics, external font, API or runtime
-network dependency. The Python server binds only to `127.0.0.1`, validates the
-Host header and serves an explicit allowlist of built assets. It cannot serve
-IFC files or the source project. A restrictive Content Security Policy blocks
-external app connections. These guarantees concern this application; browser
-extensions and browser-owned networking are outside its control.
+After building, Internet, Node/npm and Playwright are unnecessary at runtime.
+The menu entry uses a terminal to keep the server lifecycle visible. Close that
+terminal or press Ctrl+C when finished; closing the browser tab alone does not
+stop the server. Each launch uses a free port on `127.0.0.1`.
 
-Original files are read only. Keep private IFCs outside this project. Common IFC
-extensions and test artifact directories are ignored by Git as a further guard;
-never force-add private data. No model is included with the application.
+The menu entry points to the current installation. Rerun the installer after
+moving the folder. It respects `XDG_DATA_HOME` and installs only for the current
+user. Remove the entry with `python3 scripts/install-launcher.py --uninstall`.
+For a portable runtime, keep `server.py`, `launch.sh` and `dist/` together; copy
+`scripts/install-launcher.py` too if application-menu integration is wanted.
+No file association or double-click IFC opening is installed.
 
-Loading success does not establish that every IFC entity rendered correctly.
-Some schemas/geometry may be unsupported, and very large models can exhaust
-browser memory. The proof of concept renders solids only, uses a perspective
-camera and provides no editing/exporting. See the evaluation for compatibility,
-validation evidence and remaining work.
+## Use
 
-## Bounded verification
+- **Open IFC** or drop one `.ifc` anywhere in the window. Opening another file
+  replaces the current model. **Clear / cancel** releases the geometry and worker.
+- Left drag rotates, right drag pans, scroll zooms; **Fit model** restores framing
+  and orbit around all visible objects and removes the custom pivot marker. Switch between perspective and orthographic
+  cameras. Top/bottom,
+  front/rear and left/right views follow the displayed axes: +Y up, +Z front,
+  +X right. They are model-axis views, not inferred geographic directions.
+- Click a surface to highlight its IFC entity and read attributes and property
+  sets on demand. All geometry parts sharing that entity ID are selected.
+  References are displayed as `#ID`; expand property sets for their nested data.
+  Attributes/property values retain their original IFC representation and units.
+  Ordinary selection never moves the camera.
+- **Orbit around selection** sets the orbit target to the world-space bounding-box
+  centre of all visible geometry parts of the selected entity. It recentres the
+  view while retaining its direction and approximate zoom, so close-up rotation
+  stays centred on the element.
+- **Focus selection**, or **F** outside form controls, fits the selected entity and
+  uses its centre as the orbit target. Both actions require a valid selection and
+  support perspective and orthographic cameras.
+- **Alt + left click** on a visible surface sets the exact hit point as the orbit
+  pivot, marked by a small teal dot. It preserves the selection and zoom. Hidden
+  and clipped surfaces are ignored. In measurement mode, Alt-click continues
+  measurement instead of changing the pivot. Camera switching preserves the pivot;
+  standard views retain the active pivot and inspection framing. Fit model resets
+  this navigation state; replacing or clearing a model also removes the selection.
+- **Hide selected**, **Isolate selected**, and **Show all** change visibility.
+  Hidden or clipped surfaces cannot be selected or measured.
+- Enable **Measure distance**, then click two visible surface points. Red markers
+  and a segment show the straight-line distance in **metres**. A third click
+  starts another measurement. Esc exits measurement; **Clear measurement** removes
+  the result. There is no vertex/edge snapping or survey-accuracy guarantee.
+- **Cross-section** enables one adjustable X, Y or Z clipping plane. Move its
+  position through the model bounds or reverse the kept side. The cut is open,
+  without a filled cap. Coordinates are relative to the centered display origin.
+  Visibility and clipping changes clear measurements to avoid stale endpoints.
+
+Geometry is explicitly loaded in source length units and scaled once using the
+IFC project's declared unit. SI metre prefixes and conversion-based length units
+(such as feet) are supported. Missing, unsupported or conflicting declarations
+leave the geometry in source units and **disable measurement**. Unit conversion
+is verified against authored models of known dimensions; it is never guessed
+from the apparent size of a building.
+
+## Privacy and security
+
+IFC bytes and queried properties stay in browser/worker memory. There are no
+uploads, model/filename logs, persistent model storage, analytics, external fonts,
+CDNs, runtime APIs or service workers. The server binds only to `127.0.0.1`,
+validates Host, serves a fixed asset allowlist and rejects uploads and directory
+browsing. A restrictive CSP blocks external application connections. IFC strings
+are inserted as text, never HTML. Browser-owned networking and extensions are
+outside the application's control.
+
+Original files are read only. Keep personal IFCs outside the repository. Models,
+local configuration, dependencies and generated artifacts are ignored by Git.
+Never force-add private inputs, screenshots, extracted data, traces or logs.
+
+## Limitations
+
+WebGL 2, module workers, import maps and WebAssembly are required. The CPU has no
+application-level ADX requirement. Unsupported representations may render
+incompletely even when a file opens; this is a viewer, not an IFC validator.
+Only solid geometry and uncompressed `.ifc` are supported, not IFCZIP, IFCXML,
+IFCX, non-solid annotations or multi-model federation. Large models may exhaust
+browser memory or load slowly; loads stop after 120 seconds. Geometry is shifted
+for display precision; georeferenced coordinate inspection is not provided.
+Property expansion can be slow on complex relations; failures are reported
+without logging model data. The cross-section has one plane and no cap; measurement
+uses the displayed triangulated surfaces, with six decimal places shown rather
+than an assertion of that accuracy. No editing or model export is included.
+
+## Verification
 
 ```bash
 npm run build
 npm test
-TEST_BROWSER=firefox node tests/browser-smoke.mjs
-IFC_TEST_FILE=/absolute/path/to/local-model.ifc TEST_BROWSER=firefox node tests/browser-smoke.mjs
+npm run test:units
+TEST_BROWSER=firefox npm run test:browser
 ```
 
-Playwright is pinned as a development-only dependency. If its Firefox test browser
-is absent, `npx playwright install firefox` requires Internet once. It is not
-needed to run the application. Browser tests block all non-application requests;
-they retain no screenshots, trace, properties, contents, model filename or hash.
-When provided, the IFC stays outside the application tree and its original bytes
-are checked unchanged. The test only prints generic pass/fail results. The Phase 1 run also passed in a
-Linux network namespace with only loopback
-and no Internet route. Interactive testing in the installed browser and visual
-completeness review remain separate acceptance steps.
+Playwright 1.56.1 is development-only. If its test browser is missing,
+`npx playwright install firefox` requires Internet once. Browser tests use authored
+synthetic geometry and block non-application requests. For optional private
+acceptance, set `IFC_TEST_FILE` to an external local file; the test uses a generic
+browser-side filename, checks the original unchanged, and saves no private
+screenshots, contents, properties, hashes or traces. Results are generic pass/fail.
+See [validation and limitations](docs/v1-validation.md) for the actual verification
+record. The [Phase 1 evaluation](docs/technical-evaluation.md) is historical.
+
+## License
+
+Own code: [MIT](LICENSE). Runtime dependencies retain their licenses, including
+Three.js MIT and web-ifc MPL-2.0. The build preserves unmodified dependency files,
+full license texts, project notices and asset hashes in `dist/`. See
+[third-party notices](THIRD-PARTY-NOTICES.md) before redistribution.

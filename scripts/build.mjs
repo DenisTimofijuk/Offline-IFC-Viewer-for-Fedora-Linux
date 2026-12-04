@@ -5,6 +5,8 @@ process.chdir(fileURLToPath(new URL('..', import.meta.url)));
 await rm('dist', { recursive: true, force: true });
 await cp('src', 'dist', { recursive: true });
 await mkdir('dist/vendor', { recursive: true });
+await cp('LICENSE', 'dist/LICENSE.txt');
+await cp('THIRD-PARTY-NOTICES.md', 'dist/THIRD-PARTY-NOTICES.txt');
 const assets = {
   'three/build/three.module.js': 'three.module.js',
   'three/build/three.core.js': 'three.core.js',

@@ -34,10 +34,15 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn(b'Offline IFC Viewer', body)
         self.assertEqual(headers['Content-Security-Policy'], CSP)
+        self.assertIn("connect-src 'self'", CSP)
+        self.assertNotIn("'unsafe-inline'", CSP)
+        self.assertEqual(headers['X-Content-Type-Options'], 'nosniff')
         status, headers, _ = self.request('/vendor/web-ifc.wasm')
         self.assertEqual(status, 200)
         self.assertEqual(headers['Content-Type'], 'application/wasm')
         self.assertEqual(self.server.server_address[0], '127.0.0.1')
+        for path in ['/units.js', '/icon.svg', '/LICENSE.txt', '/THIRD-PARTY-NOTICES.txt']:
+            self.assertEqual(self.request(path)[0], 200)
 
     def test_private_paths_never_served(self):
         for path in ['/../package.json', '/%2e%2e/package.json', '/package.json',
