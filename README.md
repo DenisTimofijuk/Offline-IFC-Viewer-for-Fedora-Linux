@@ -39,14 +39,29 @@ No file association or double-click IFC opening is installed.
 
 - **Open IFC** or drop one `.ifc` anywhere in the window. Opening another file
   replaces the current model. **Clear / cancel** releases the geometry and worker.
-- Left drag rotates, right drag pans, scroll zooms; **Fit model** fits visible
-  objects. Switch between perspective and orthographic cameras. Top/bottom,
+- Left drag rotates, right drag pans, scroll zooms; **Fit model** restores framing
+  and orbit around all visible objects and removes the custom pivot marker. Switch between perspective and orthographic
+  cameras. Top/bottom,
   front/rear and left/right views follow the displayed axes: +Y up, +Z front,
   +X right. They are model-axis views, not inferred geographic directions.
 - Click a surface to highlight its IFC entity and read attributes and property
   sets on demand. All geometry parts sharing that entity ID are selected.
   References are displayed as `#ID`; expand property sets for their nested data.
   Attributes/property values retain their original IFC representation and units.
+  Ordinary selection never moves the camera.
+- **Orbit around selection** sets the orbit target to the world-space bounding-box
+  centre of all visible geometry parts of the selected entity. It recentres the
+  view while retaining its direction and approximate zoom, so close-up rotation
+  stays centred on the element.
+- **Focus selection**, or **F** outside form controls, fits the selected entity and
+  uses its centre as the orbit target. Both actions require a valid selection and
+  support perspective and orthographic cameras.
+- **Alt + left click** on a visible surface sets the exact hit point as the orbit
+  pivot, marked by a small teal dot. It preserves the selection and zoom. Hidden
+  and clipped surfaces are ignored. In measurement mode, Alt-click continues
+  measurement instead of changing the pivot. Camera switching preserves the pivot;
+  standard views retain the active pivot and inspection framing. Fit model resets
+  this navigation state; replacing or clearing a model also removes the selection.
 - **Hide selected**, **Isolate selected**, and **Show all** change visibility.
   Hidden or clipped surfaces cannot be selected or measured.
 - Enable **Measure distance**, then click two visible surface points. Red markers

@@ -8,11 +8,11 @@ scene.background = new THREE.Color('#e2e8ef');
 let camera = new THREE.PerspectiveCamera(45, 1, .01, 100000);
 camera.position.set(10, 8, 10);
 let renderer, controls, worker, timeout, loaded = false, selected = null, propertyRequest = 0;
-let lengthUnit, measuring = false, points = [], orthoSpan = 10;
-const model = new THREE.Group(), annotations = new THREE.Group();
+let lengthUnit, measuring = false, points = [], orthoSpan = 10, inspectionBox = null, navigationRadius = 1;
+const model = new THREE.Group(), annotations = new THREE.Group(), pivotMarkers = new THREE.Group();
 const bounds = new THREE.Box3(), clipPlane = new THREE.Plane();
 const raycaster = new THREE.Raycaster();
-scene.add(model, annotations, new THREE.HemisphereLight(0xffffff, 0x667788, 2.5));
+scene.add(model, annotations, pivotMarkers, new THREE.HemisphereLight(0xffffff, 0x667788, 2.5));
 const light = new THREE.DirectionalLight(0xffffff, 2);
 light.position.set(10, 20, 15); scene.add(light);
 function status(text, state = 'ready') { $('status').textContent = text; $('status').dataset.state = state; }
@@ -41,6 +41,7 @@ function select(id) {
   selected = id; propertyRequest++;
   for (const mesh of model.children) mesh.material.emissive.setHex(mesh.userData.id === id ? 0x665500 : 0);
   $('hide').disabled = $('isolate').disabled = id === null;
+  $('orbitSelection').disabled = $('focusSelection').disabled = selectedBounds().isEmpty();
   $('selection').textContent = id === null ? 'No object selected' : `IFC entity #${id}`;
   $('properties').replaceChildren();
   if (id !== null) {
@@ -52,6 +53,10 @@ function select(id) {
 function clear() {
   stopWorker(); loaded = false; lengthUnit = undefined; setMeasuring(false);
   resetMeasurement(); select(null); disposeGroup(model);
+  resetPivot();
+  if (controls) {
+    camera.position.sub(controls.target); controls.target.set(0, 0, 0); controls.update();
+  }
   model.position.set(0, 0, 0); model.scale.setScalar(1);
   bounds.makeEmpty();
   $('empty').hidden = false;
@@ -74,17 +79,70 @@ function bindControls(target = new THREE.Vector3()) {
   controls?.dispose();
   controls = new OrbitControls(camera, renderer.domElement);
   controls.target.copy(target);
-  controls.addEventListener('change', render);
+  controls.addEventListener('change', () => {
+    updateDepthRange();
+    if (pivotMarkers.children.length) pivotMarkers.children[0].position.copy(controls.target);
+    render();
+  });
   controls.update();
 }
-function visibleBounds() {
+function visibleBounds(id) {
   model.updateMatrixWorld(true);
   const box = new THREE.Box3();
-  for (const mesh of model.children) if (mesh.visible) box.expandByObject(mesh);
+  for (const mesh of model.children) if (mesh.visible && (id === undefined || mesh.userData.id === id)) box.expandByObject(mesh);
   return box;
 }
-function fit(direction) {
-  const box = visibleBounds();
+function selectedBounds() { return selected === null ? new THREE.Box3() : visibleBounds(selected); }
+function resetPivot() {
+  inspectionBox = null; disposeGroup(pivotMarkers);
+  $('pivotStatus').textContent = 'Orbit pivot: model centre';
+}
+function markPivot(label) {
+  disposeGroup(pivotMarkers);
+  const marker = new THREE.Points(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3()]),
+    new THREE.PointsMaterial({ color: 0x16869a, size: 7, sizeAttenuation: false, depthTest: false, transparent: true, opacity: .8 }));
+  marker.position.copy(controls.target); marker.renderOrder = 20; pivotMarkers.add(marker);
+  $('pivotStatus').textContent = `Orbit pivot: ${label}`;
+}
+function navigationLimits(box) {
+  const radius = Math.max(box.getSize(new THREE.Vector3()).length() / 2, .000001);
+  navigationRadius = radius;
+  const distance = camera.position.distanceTo(controls.target);
+  const extent = Math.max(bounds.getSize(new THREE.Vector3()).length() / 2 +
+    controls.target.distanceTo(bounds.getCenter(new THREE.Vector3())), radius);
+  // Local scale permits close inspection; retain enough depth/zoom range for model context.
+  controls.minDistance = Math.max(radius / 10000, 1e-8);
+  controls.maxDistance = Math.max(extent * 20, distance * 10);
+  controls.minZoom = Math.min(1, orthoSpan / Math.max(extent * 40, 1e-8), camera.zoom);
+  controls.maxZoom = Math.max(1, orthoSpan / Math.max(radius / 1000, 1e-8), camera.zoom);
+  updateDepthRange(); updateProjection();
+}
+function updateDepthRange() {
+  if (!loaded || bounds.isEmpty()) return;
+  const distance = camera.position.distanceTo(controls.target);
+  const extent = bounds.getSize(new THREE.Vector3()).length() / 2 +
+    controls.target.distanceTo(bounds.getCenter(new THREE.Vector3()));
+  camera.near = Math.max(Math.min(navigationRadius / 1000, distance / 100), 1e-8);
+  camera.far = Math.max(distance + extent * 2, camera.near * 100);
+  camera.updateProjectionMatrix();
+}
+function recenter(target, box, label) {
+  if (box.isEmpty() || !Number.isFinite(box.min.length() + box.max.length())) return;
+  // Translate camera and target together: viewing direction, distance and zoom are unchanged.
+  camera.position.add(target.clone().sub(controls.target)); controls.target.copy(target);
+  inspectionBox = box.clone(); navigationLimits(box); markPivot(label);
+  controls.update(); render();
+}
+function orbitSelection() {
+  const box = selectedBounds();
+  if (!box.isEmpty()) recenter(box.getCenter(new THREE.Vector3()), box, 'selection centre');
+}
+function focusSelection() {
+  const box = selectedBounds();
+  if (box.isEmpty()) return;
+  inspectionBox = box.clone(); fit(undefined, box); markPivot('selection centre'); render();
+}
+function fit(direction, box = visibleBounds()) {
   if (box.isEmpty()) return;
   const center = box.getCenter(new THREE.Vector3());
   const radius = Math.max(box.getSize(new THREE.Vector3()).length() / 2, .000001);
@@ -98,10 +156,7 @@ function fit(direction) {
     orthoSpan = radius * 2.3 / Math.min(1, aspect()); camera.zoom = 1; distance = radius * 3;
   }
   camera.position.copy(center).addScaledVector(vector, distance);
-  camera.near = Math.max(radius / 10000, 1e-8); camera.far = distance + radius * 20;
-  controls.target.copy(center); controls.minDistance = radius / 1000;
-  controls.maxDistance = Math.max(distance * 10, radius * 20);
-  updateProjection(); controls.update(); render();
+  controls.target.copy(center); navigationLimits(box); controls.update(); render();
 }
 function switchCamera(mode) {
   const target = controls.target.clone(), position = camera.position.clone(), up = camera.up.clone();
@@ -116,17 +171,23 @@ function switchCamera(mode) {
     position.copy(target).addScaledVector(direction, distance);
   } else return;
   camera.position.copy(position); camera.up.copy(up);
-  updateProjection(); bindControls(target); render();
+  updateProjection(); bindControls(target);
+  navigationLimits(inspectionBox || visibleBounds()); controls.update(); render();
 }
 const views = { top: [0, 1, 0], bottom: [0, -1, 0], front: [0, 0, 1], rear: [0, 0, -1], left: [-1, 0, 0], right: [1, 0, 0] };
 function standardView(name) {
+  const target = controls.target.clone(), distance = camera.position.distanceTo(target);
   camera.up.set(0, 1, 0);
   if (name === 'top') camera.up.set(0, 0, -1);
   if (name === 'bottom') camera.up.set(0, 0, 1);
   // OrbitControls caches its up-axis transform at construction.
   bindControls(controls.target.clone());
   document.querySelectorAll('[data-view]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.view === name)));
-  fit(new THREE.Vector3(...views[name]));
+  const direction = new THREE.Vector3(...views[name]);
+  if (inspectionBox) {
+    camera.position.copy(target).addScaledVector(direction, distance);
+    navigationLimits(inspectionBox); controls.update(); render();
+  } else fit(direction);
 }
 function updateClip() {
   resetMeasurement();
@@ -213,7 +274,9 @@ try {
     if (Math.hypot(event.clientX - start[0], event.clientY - start[1]) > 4) return;
     const hit = pick(event);
     if (measuring) { if (hit) measure(hit.point); }
-    else select(hit ? hit.object.userData.id : null);
+    else if (event.altKey) {
+      if (hit) recenter(hit.point, visibleBounds(hit.object.userData.id), 'surface point');
+    } else select(hit ? hit.object.userData.id : null);
   });
 } catch {
   status('WebGL 2 could not start. Check browser graphics acceleration and the Fedora driver.', 'error'); $('file').disabled = true;
@@ -259,7 +322,9 @@ function open(file) {
 }
 function safeOpen(file) { try { open(file); } catch { clear(); status('Could not read the selected local file.', 'error'); } }
 $('file').addEventListener('change', event => { const file = event.target.files[0]; event.target.value = ''; if (file) safeOpen(file); });
-$('fit').addEventListener('click', () => fit());
+$('fit').addEventListener('click', () => { resetPivot(); fit(); });
+$('orbitSelection').addEventListener('click', orbitSelection);
+$('focusSelection').addEventListener('click', focusSelection);
 $('clear').addEventListener('click', () => { clear(); status('Cleared. Open or drop one .ifc file.'); });
 $('camera').addEventListener('change', () => switchCamera($('camera').value));
 for (const button of document.querySelectorAll('[data-view]')) button.addEventListener('click', () => standardView(button.dataset.view));
@@ -271,7 +336,13 @@ for (const name of ['hide', 'isolate']) $(name).addEventListener('click', () => 
 $('show').addEventListener('click', () => { for (const mesh of model.children) mesh.visible = true; resetMeasurement(); render(); });
 $('measure').addEventListener('click', () => { setMeasuring(!measuring); if (measuring) { select(null); resetMeasurement(); } });
 $('resetMeasure').addEventListener('click', resetMeasurement);
-document.addEventListener('keydown', event => { if (event.key === 'Escape') { setMeasuring(false); resetMeasurement(); } });
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape') { setMeasuring(false); resetMeasurement(); }
+  if (event.key.toLowerCase() === 'f' && !event.ctrlKey && !event.metaKey && !event.altKey &&
+      !event.target.closest('input, textarea, select, [contenteditable]') && !selectedBounds().isEmpty()) {
+    event.preventDefault(); focusSelection();
+  }
+});
 for (const name of ['clip', 'clipAxis', 'clipFlip']) $(name).addEventListener('change', updateClip);
 $('clipPosition').addEventListener('input', updateClip);
 for (const name of ['dragenter', 'dragover']) document.addEventListener(name, event => { event.preventDefault(); viewport.classList.add('drag'); });

@@ -1,6 +1,6 @@
 // Authored public test geometry only. No private IFC or derived data belongs here.
 // A 2 x 3 x 4 metre rectangular prism, plus a separate 1 m cube at x=5 m.
-export function syntheticIfc(unit = 'metre') {
+export function syntheticIfc(unit = 'metre', { separation = 5, multipleParts = false } = {}) {
   const factor = { metre: 1, millimetre: .001, foot: .3048, unknown: 1 }[unit];
   const n = value => String(value / factor);
   const lengthUnit = unit === 'millimetre' ? '#10=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);'
@@ -28,9 +28,9 @@ ${lengthUnit}
 #25=IFCBUILDINGELEMENTPROXY('1Jx1zMAvP5s8K0L7hQb9nA',$,'Known prism',$,$,#24,#23,$,.NOTDEFINED.);
 #30=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,${n(1)},${n(1)});
 #31=IFCEXTRUDEDAREASOLID(#30,#4,#3,${n(1)});
-#32=IFCSHAPEREPRESENTATION(#5,'Body','SweptSolid',(#31));
+#32=IFCSHAPEREPRESENTATION(#5,'Body','SweptSolid',(#31${multipleParts ? ',#53' : ''}));
 #33=IFCPRODUCTDEFINITIONSHAPE($,$,(#32));
-#34=IFCCARTESIANPOINT((${n(5)},0.,0.));
+#34=IFCCARTESIANPOINT((${n(separation)},0.,0.));
 #35=IFCAXIS2PLACEMENT3D(#34,$,$);
 #36=IFCLOCALPLACEMENT($,#35);
 #37=IFCBUILDINGELEMENTPROXY('2Jx1zMAvP5s8K0L7hQb9nA',$,'Separate cube',$,$,#36,#33,$,.NOTDEFINED.);
@@ -45,6 +45,9 @@ ${lengthUnit}
 #48=IFCQUANTITYLENGTH('Public length',$,$,${n(2)},$);
 #49=IFCELEMENTQUANTITY('0Lx1zMAvP5s8K0L7hQb9nA',$,'Synthetic quantities',$,$,(#48));
 #50=IFCRELDEFINESBYPROPERTIES('1Lx1zMAvP5s8K0L7hQb9nA',$,$,$,(#25),#49);
+${multipleParts ? `#51=IFCCARTESIANPOINT((${n(2)},0.,0.));
+#52=IFCAXIS2PLACEMENT3D(#51,$,$);
+#53=IFCEXTRUDEDAREASOLID(#30,#52,#3,${n(1)});` : ''}
 ENDSEC;
 END-ISO-10303-21;`;
 }

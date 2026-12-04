@@ -6,6 +6,7 @@ import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { syntheticIfc } from './synthetic-ifc.mjs';
+import { verifyNavigation } from './navigation.mjs';
 let browser, stage = 'server startup';
 const server = spawn('bash', ['launch.sh', '--no-browser'], { stdio: ['ignore', 'pipe', 'ignore'] });
 try {
@@ -61,6 +62,7 @@ try {
     await page.waitForFunction(() => ['loaded', 'error'].includes(document.getElementById('status').dataset.state), null, { timeout: 125000 });
     assert.equal(await page.locator('#status').getAttribute('data-state'), 'loaded');
   }
+  if (!process.env.NAVIGATION_ONLY) {
   stage = 'malformed input';
   for (const buffer of [Buffer.alloc(0), Buffer.from('not an IFC')]) {
     await input.setInputFiles({ name: 'invalid.ifc', mimeType: 'application/octet-stream', buffer });
@@ -154,6 +156,9 @@ try {
   assert(await page.locator('#empty').isVisible());
   assert.equal(await page.evaluate(() => window.__activeWorkers), 0, 'Worker survived clear');
   console.log('PASS: cameras, six views, entity picking, on-demand safe properties, visibility, millimetre measurement, clipping, navigation, idle rendering, replacement and cancellation');
+  }
+  stage = 'selection orbit, custom pivot, focus and reset';
+  await verifyNavigation(page, load, step => { stage = step; });
   if (process.env.IFC_TEST_FILE) {
     stage = 'private local IFC acceptance';
     const bytes = await readFile(process.env.IFC_TEST_FILE);
@@ -163,19 +168,29 @@ try {
     await page.locator('#camera').selectOption('perspective'); await page.locator('[data-view=top]').click();
     await page.locator('#clip').check(); await page.locator('#clip').uncheck();
     // Locate one visible surface for private on-demand inspection; never copy its text out of the browser.
-    let found = false;
+    let found = false, pickedPoint;
     const box = await page.locator('canvas').boundingBox();
     for (const [u, v] of [[.5,.5],[.4,.4],[.6,.6],[.3,.5],[.7,.5],[.5,.3],[.5,.7]]) {
       await page.mouse.click(box.x + box.width * u, box.y + box.height * v);
-      found = await page.locator('#hide').isEnabled(); if (found) break;
+      found = await page.locator('#hide').isEnabled();
+      if (found) { pickedPoint = { x: box.x + box.width * u, y: box.y + box.height * v }; break; }
     }
     assert(found, 'No private-model surface selected');
     await page.waitForFunction(() => document.getElementById('properties').querySelector('dl') !== null);
+    await page.keyboard.down('Alt');
+    try { await page.mouse.click(pickedPoint.x, pickedPoint.y); }
+    finally { await page.keyboard.up('Alt'); }
+    assert.match(await page.locator('#pivotStatus').innerText(), /surface point/);
+    await page.locator('#orbitSelection').click(); await page.locator('#focusSelection').click();
+    await page.locator('#camera').selectOption('orthographic');
+    await page.locator('[data-view=front]').click(); await page.locator('#focusSelection').click();
+    await page.locator('#fit').click();
+    assert.match(await page.locator('#pivotStatus').innerText(), /model centre/);
     await page.locator('#isolate').click(); await page.locator('#show').click();
     await page.locator('#clear').click();
     assert.equal(await page.evaluate(() => window.__activeWorkers), 0);
     assert.equal(createHash('sha256').update(await readFile(process.env.IFC_TEST_FILE)).digest('hex'), originalHash);
-    console.log('PASS: actual local IFC load, cameras, clipping, selection, properties, isolate/show, clear and original unchanged; no private artifacts retained');
+    console.log('PASS: actual local IFC load, cameras, clipping, properties, surface/selection pivot, focus, reset, isolate/show and original unchanged; no private artifacts retained');
   }
   assert.equal(external, 0, 'External app request attempted'); assert.equal(errors, 0, 'Browser errors or unsafe content');
   console.log('PASS: no external requests, upload requests or uncaught browser errors');

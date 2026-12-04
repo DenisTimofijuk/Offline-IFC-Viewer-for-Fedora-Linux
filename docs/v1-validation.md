@@ -5,7 +5,56 @@ backend service, native IFC dependency or additional npm dependency was added.
 The worker retains the IFC until clear/replacement, and selection triggers
 on-demand attribute, occurrence/type property-set and quantity queries.
 
-## Checks
+## Owner acceptance and final navigation enhancement
+
+The owner reported **20/20 successful manual acceptance checks** on the target
+Fedora computer for the v1.0 candidate before the navigation enhancement. This is
+an owner-reported result, separate from the automated regression below.
+
+The final addition provides selection-centred orbit, an exact Alt-click surface
+pivot with a small marker, and Focus selection / F. Camera changes preserve the
+pivot, standard views retain inspection framing, and Fit model restores framing
+around all visible geometry. Close-up depth and zoom limits follow local scale.
+Ordinary selection does not reposition the camera. Measurement takes precedence
+over Alt-click, and existing visibility/clipping restrictions still apply.
+
+The targeted navigation checks and **one consolidated offline regression passed**
+on Fedora 43 / i7-4790 with cached Playwright Firefox 142.0.1. The consolidated
+run included the build, five existing Python checks, five existing unit/geometry
+checks, the existing browser regression and the new navigation checks. It ran
+in a network namespace with only loopback and no Internet route.
+
+An authored multipart entity near the edge of a wider synthetic model verified
+combined visible-geometry bounds, unchanged camera position on ordinary selection,
+selection orbit without a zoom jump, exact surface-hit pivots, Focus selection / F,
+centred close-up rotation and zoom, camera switching, all standard views, hidden/
+clipped picking restrictions, measurement precedence, Fit model, replacement and
+clear. Both camera modes passed. Tests instrument the existing controls only
+inside the test page; no diagnostic API was added to the application.
+
+Read-only private IFC sanity checks also passed for surface/selection pivots,
+focus in both cameras and reset. The original remained unchanged. No private
+screenshots, properties, filenames, hashes or other artifacts were retained.
+No external/upload requests or uncaught browser errors were observed. All owned
+test browsers and servers exited. No parsing, dependency or server/security code
+changed; no further application changes followed the consolidated regression.
+
+**Merge gate: owner manual acceptance of the new navigation features is pending.**
+The earlier 20/20 result does not approve this addition. PR #1 must remain unmerged
+until the owner accepts the enhancement. Manual verification should include:
+
+1. Select a small element near the edge of a large local model; selection alone
+   must leave the camera still. Zoom close, choose Orbit around selection, then
+   rotate and zoom: the element must stay centred.
+2. Use Focus selection and F in both camera modes; all visible parts of the selected
+   entity must fit. Change camera modes and standard views while inspecting it.
+3. Alt-click an off-centre visible surface point, check the teal pivot marker,
+   then rotate. Hidden/clipped surfaces must not set a pivot. Alt-click while
+   measuring must add a measurement point without changing the pivot.
+4. Use Fit model to restore whole-visible-model orbit and framing, then replace
+   or clear the model: no stale pivot, marker or selection may remain.
+
+## Checks (original v1.0 candidate)
 
 Final consolidated regression **passed** on 2026-12-04 on Fedora 43 with an
 Intel Core i7-4790, using cached Playwright Firefox 142.0.1. The build, five Python
@@ -13,7 +62,8 @@ checks, five Node unit/geometry checks, synthetic browser integration and actual
 local IFC acceptance all passed inside a loopback-only network namespace. No
 external or upload requests or uncaught browser errors were observed. The input
 IFC was unchanged. All owned test browsers and servers exited; no private test
-artifacts were retained. No further code changes followed this regression.
+artifacts were retained. This regression covers the original candidate; the
+navigation addition is recorded separately above.
 
 The bounded regression consists of:
 
